@@ -6,6 +6,16 @@ set -e
 # It then checks the tag against the regex pattern defined in $TEMP_IMAGE_TAG_PATTERN 
 # and applies the necessary changes to the file located at $PATCH_FILE_FULL_PATH.
 
+# Resolves the image path in the target file: returns the new chart path if present, otherwise the old one
+resolve_image_path() {
+    local new_path="$1" old_path="$2"
+    if [[ "$(yq e "${new_path} | tag" "${PATCH_FILE_FULL_PATH}")" == "!!map" ]]; then
+        echo "${new_path}"
+    else
+        echo "${old_path}"
+    fi
+}
+
 # Read the contents of the YAML file and create an array of image mappings
 readarray IMAGES_MAPPING < <(yq e -o=j -I=0 '.images[]' "${TEMP_IMAGE_ARTIFACT_FILE_PATH}" )
 
@@ -28,10 +38,12 @@ for image in "${IMAGES_MAPPING[@]}"; do
 
     # Check if IMAGE_TYPE is "ssr" or "nginx"
     if [[ "$IMAGE_TYPE" == "ssr" ]]; then
+        IMAGE_PATH=$(resolve_image_path '.spec.values.app.image' '.spec.values.image')
+        echo "Using image path: ${IMAGE_PATH}"
 
-        # Replace the tag in '.spec.values.image.tag'
+        # Replace the tag in '<image path>.tag'
         TAG="${IMAGE_TAG}" \
-        yq -i '.spec.values.image.tag = strenv(TAG)' "${PATCH_FILE_FULL_PATH}"
+        yq -i "${IMAGE_PATH}.tag = strenv(TAG)" "${PATCH_FILE_FULL_PATH}"
 
         # If TEMP_USE_PREDEFINED_REGISTRY is true, than use TEMP_PWA_PREDEFINED_SSR_REGISTRY as registry
         if [[ "${TEMP_USE_PREDEFINED_REGISTRY}" == "True" ]]; then
@@ -40,16 +52,18 @@ for image in "${IMAGES_MAPPING[@]}"; do
         FINAL_REPOSITORY="${IMAGE_REGISTRY}/${IMAGE_NAME}"
         fi
 
-        # Replace the repository in '.spec.values.image.repository'
+        # Replace the repository in '<image path>.repository'
         REPOSITORY="${FINAL_REPOSITORY}" \
-        yq -i '.spec.values.image.repository = strenv(REPOSITORY)' "${PATCH_FILE_FULL_PATH}"
+        yq -i "${IMAGE_PATH}.repository = strenv(REPOSITORY)" "${PATCH_FILE_FULL_PATH}"
 
 
     elif [[ "$IMAGE_TYPE" == "nginx" ]]; then
+        IMAGE_PATH=$(resolve_image_path '.spec.values.proxy.image' '.spec.values.cache.image')
+        echo "Using image path: ${IMAGE_PATH}"
 
-        # Replace the tag in '.spec.values.cache.image.tag'
+        # Replace the tag in '<image path>.tag'
         TAG="${IMAGE_TAG}" \
-        yq -i '.spec.values.cache.image.tag = strenv(TAG)' "${PATCH_FILE_FULL_PATH}"
+        yq -i "${IMAGE_PATH}.tag = strenv(TAG)" "${PATCH_FILE_FULL_PATH}"
 
         # If ${TEMP_USE_PREDEFINED_REGISTRY} is true, than use TEMP_PWA_PREDEFINED_NGINX_REGISTRY as registry
         if [[ "${TEMP_USE_PREDEFINED_REGISTRY}" == "True" ]]; then
@@ -58,9 +72,9 @@ for image in "${IMAGES_MAPPING[@]}"; do
         FINAL_REPOSITORY="${IMAGE_REGISTRY}/${IMAGE_NAME}"
         fi
 
-        # Replace the repository in '.spec.values.cache.image.repository'
+        # Replace the repository in '<image path>.repository'
         REPOSITORY="${FINAL_REPOSITORY}" \
-        yq -i '.spec.values.cache.image.repository = strenv(REPOSITORY)' "${PATCH_FILE_FULL_PATH}"
+        yq -i "${IMAGE_PATH}.repository = strenv(REPOSITORY)" "${PATCH_FILE_FULL_PATH}"
 
     else
         echo "Unknown Image Type: ${IMAGE_TYPE}"
